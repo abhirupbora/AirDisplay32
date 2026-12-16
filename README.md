@@ -1,405 +1,151 @@
-# 📺 AirDisplay: Wireless Mini LCD Monitor
+# AirDisplay32 v2.0
 
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
-[![Platform](https://img.shields.io/badge/platform-ESP32%20%7C%20macOS%20%7C%20Windows-blue.svg)](#)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Version](https://img.shields.io/badge/version-2.0.0-388bfd.svg)](https://github.com/abhirupbora/AirDisplay32/releases)
+[![Platform](https://img.shields.io/badge/platform-ESP32%20%7C%20macOS%20%7C%20Windows%20%7C%20Linux-blue.svg)](#)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Welcome, makers! With this repository, you can easily convert a standard mini LCD display and an ESP32 microcontroller into a fully functional, high-speed wireless monitor. 
+**Ultra-Low-Latency Wireless Mini LCD Monitor for macOS, Windows & Linux**  
+Created by **Abhirup Bora** at **OlintoStudios**.
 
-This project was built on a simple but powerful philosophy: **The computer should do all the heavy lifting, and the microcontroller should just act as a blazing-fast display pipe.** By letting the host computer handle all the math, screen capturing, and compression, we can push incredibly high frame rates over standard Wi-Fi without crashing the ESP32.
-
----
-
-## ✨ Features
-* **Cross-Platform Host Support:** Dedicated, highly optimized streaming scripts for both macOS (Apple Silicon optimized) and Windows (Lightweight GDI optimized).
-* **Delta-JPEG Architecture:** Instead of sending massive raw video files, the host computer calculates exactly which pixels moved, draws a tiny bounding box, compresses only that specific box into a micro-JPEG, and beams it over Wi-Fi.
-* **Hardware DMA Acceleration:** The ESP32 utilizes Direct Memory Access (DMA) to push received pixels directly to the LCD glass, bypassing CPU bottlenecks.
-* **Zero Screen Tearing:** Frames are perfectly synchronized and downloaded directly into the ESP32's RAM before being drawn, eliminating the "old TV" refresh effect.
+Turn an ESP32 and a 2-inch 240x320 ST7789 SPI Mini LCD into a crisp, zero-lag wireless display over Wi-Fi. The host computer handles screen capture, delta detection, and adaptive JPEG compression, while the ESP32 decodes and pushes pixels directly to the LCD using dual-core FreeRTOS pipelines and hardware SPI DMA.
 
 ---
 
-## 🛠️ Hardware Requirements
-* **Microcontroller:** ESP32 Development Board (e.g., NodeMCU ESP-32S or similar).
-* **Display:** Mini LCD Module (Project tested on a Waveshare 2-inch LCD with an ST7789V controller, 240x320 resolution).
-* **Wiring:** Standard female-to-female jumper wires.
+## What's New in v2.0.0
 
-### Circuit Wiring Guide (SPI)
+v2.0.0 is a ground-up architectural upgrade from v1.0.0:
 
-| LCD Pin | ESP32 Pin | Function |
+- **Dual-Core ESP32 FreeRTOS Pipeline:** Core 0 handles Wi-Fi TCP reception (`netTask`), while Core 1 exclusively runs `TJpg_Decoder` and hardware SPI DMA (`loop()`), eliminating network/render contention.
+- **Zero-Lag 1-Byte ACK Flow Control:** The ESP32 sends a `0x06` ACK byte only when a decode slot is free. The host waits for this ACK before grabbing the latest frame, completely eliminating the 5–7 second TCP bufferbloat lag during YouTube playback and gaming.
+- **Ping-Pong Hardware SPI DMA:** Dual 32 KB JPEG frame buffers + dual 16x16 MCU DMA buffers (`pushImageDMA`) overlap SPI transfers with JPEG decoding—zero screen tearing and zero black transition artifacts.
+- **16px MCU-Aligned Delta-JPEG + Adaptive Quality:** Changed screen regions snap to 16x16 JPEG MCU boundaries for faster decoding, with automatic quality scaling (`Q=78` for small UI updates, `Q=48` for full-motion video) and mDNS auto-discovery (`airdisplay32.local`).
+- **Universal Cross-Platform Python Host + Optional GUI:** One unified, zero-prompt CLI streamer (`host/airdisplay.py`) for macOS, Windows, and Linux, plus an optional dark-themed Tkinter desktop launcher (`host/airdisplay_gui.py`).
+
+---
+
+## System Architecture
+
+```text
+┌─────────────────────────────┐        TCP (Port 8080, NoDelay)        ┌──────────────────────────────────┐
+│     Host (macOS/Win/Lin)    │ ─────────────────────────────────────► │         ESP32 Core 0             │
+│  • 60 FPS LatestFrameGrabber│                                        │  • netTask() TCP + ReadExact     │
+│  • 16px MCU Delta Detection │ ◄───────────────────────────────────── │  • 1-Byte 0x06 ACK Flow Control  │
+│  • Adaptive JPEG + 8B Header│        1-Byte ACK (0x06)               └───────────────┬──────────────────┘
+└─────────────────────────────┘                                                        │
+                                                                         FreeRTOS Queues + Ping-Pong RAM
+                                                                               (2x 32 KB JPEG Slots)
+                                                                                       │
+┌─────────────────────────────┐        80 MHz SPI (pushImageDMA)       ┌───────────────▼──────────────────┐
+│   2" 240x320 ST7789V LCD    │ ◄───────────────────────────────────── │         ESP32 Core 1             │
+│   320x240 Landscape Output  │       Ping-Pong 16x16 MCU Buffers      │  • loop() + TJpg_Decoder         │
+└─────────────────────────────┘                                        └──────────────────────────────────┘
+```
+
+---
+
+## Repository Structure
+
+```text
+AirDisplay32/
+├── firmware/
+│   ├── AirDisplay_ESP32/
+│   │   └── AirDisplay_ESP32.ino        # v2.0.0 Dual-Core DMA + ACK firmware
+│   └── User_Setup_Reference.h          # TFT_eSPI ST7789 80MHz SPI + BGR config
+├── host/
+│   ├── airdisplay.py                   # Zero-prompt CLI streamer (macOS/Win/Linux)
+│   ├── airdisplay_gui.py               # Optional Tkinter desktop GUI launcher
+│   └── requirements.txt                # mss, opencv-python, numpy
+├── scripts/
+│   ├── setup_mac_linux.sh              # One-command .venv setup (macOS/Linux)
+│   └── setup_windows.bat               # One-command .venv setup (Windows)
+├── CHANGELOG.md                        # v1.0.0 -> v2.0.0 release notes
+├── LICENSE                             # MIT License
+└── README.md
+```
+
+---
+
+## Hardware & Wiring
+
+- **Microcontroller:** ESP32 Development Board (e.g., ESP32-WROOM-32 / NodeMCU ESP-32S)
+- **Display:** 2-inch 240x320 ST7789V SPI Mini LCD Module
+- **Wiring:** Female-to-female jumper wires (keep wires short for 80 MHz SPI)
+
+| ST7789 LCD Pin | ESP32 GPIO | Function |
 | :--- | :--- | :--- |
-| **VCC** | 3.3V | Power (Do not use 5V) |
-| **GND** | GND | Ground |
-| **DIN** | GPIO 23 | MOSI (Data In) |
-| **CLK** | GPIO 18 | SCK (Clock) |
-| **CS** | GPIO 15 | Chip Select |
-| **DC** | GPIO 2 | Data/Command |
-| **RST** | GPIO 4 | Reset |
-| **BL** | GPIO 32 | Backlight Control |
+| **VCC** | `3.3V` | Power (Do **not** connect to 5V) |
+| **GND** | `GND` | Ground |
+| **DIN (MOSI)** | `GPIO 23` | SPI Data In |
+| **CLK (SCLK)** | `GPIO 18` | SPI Clock |
+| **CS** | `GPIO 15` | Chip Select |
+| **DC** | `GPIO 2` | Data / Command |
+| **RST** | `GPIO 4` | Hardware Reset |
+| **BL** | `GPIO 32` | Backlight Control |
 
 ---
 
-## ⚙️ Software Setup & Installation
+## Quick Start Guide
 
-### 1. Arduino IDE Setup (For ESP32)
-1. Install the **ESP32 Board Package** in your Arduino IDE.
-2. Go to the Library Manager and install **`TFT_eSPI`** (by Bodmer) and **`TJpg_Decoder`** (by Bodmer).
-3. **CRITICAL STEP:** You must configure the `TFT_eSPI` library to match your exact wiring and screen controller.
-   * Navigate to your Arduino libraries folder (usually `Documents/Arduino/libraries/TFT_eSPI/`).
-   * Open the `User_Setup.h` file.
-   * Delete its contents and replace it with the optimized configuration below:
+### 1. Configure & Flash the ESP32
 
-```cpp
-#define USER_SETUP_INFO "Waveshare_2inch"
-#define ST7789_DRIVER
+1. Install the **ESP32 Board Package** in Arduino IDE.
+2. Open **Library Manager** and install **`TFT_eSPI`** (by Bodmer) and **`TJpg_Decoder`** (by Bodmer).
+3. Configure `TFT_eSPI`:
+   - Locate `Documents/Arduino/libraries/TFT_eSPI/User_Setup.h`.
+   - Replace its contents with [`firmware/User_Setup_Reference.h`](firmware/User_Setup_Reference.h).
+4. Open [`firmware/AirDisplay_ESP32/AirDisplay_ESP32.ino`](firmware/AirDisplay_ESP32/AirDisplay_ESP32.ino).
+5. Set your Wi-Fi credentials in the `USER CONFIG` block:
+   ```cpp
+   const char* SSID      = "YOUR_WIFI_SSID";
+   const char* PASSWORD  = "YOUR_WIFI_PASSWORD";
+   ```
+6. Upload the sketch to your ESP32. Once connected, the LCD displays its IP address and `airdisplay32.local`.
 
-// MAGIC FIX FOR INVERTED COLORS (Red/Blue Swap)
-#define TFT_RGB_ORDER TFT_BGR
+### 2. Install Host Dependencies (One Command)
 
-#define TFT_WIDTH  240
-#define TFT_HEIGHT 320
-
-#define TFT_MOSI 23
-#define TFT_SCLK 18
-#define TFT_CS   15
-#define TFT_DC    2
-#define TFT_RST   4
-#define TFT_BL   32
-#define TFT_BACKLIGHT_ON HIGH
-
-#define LOAD_GLCD
-#define SPI_FREQUENCY  80000000 // Overclocked for video streaming
-```
-
-### 2. Python Environment Setup (For Host Computer)
-Open your terminal or command prompt and install the required streaming libraries:
+**macOS / Linux:**
 ```bash
-pip install mss opencv-python numpy
+./scripts/setup_mac_linux.sh
 ```
+
+**Windows:**
+```bat
+scripts\setup_windows.bat
+```
+
+### 3. Start Streaming
+
+Activate the `.venv` created by the setup script, then choose either mode:
+
+**Option A — Instant CLI Streamer (Zero Prompts):**
+```bash
+# Auto-discovers via mDNS (airdisplay32.local)
+python host/airdisplay.py
+
+# Or specify IP / monitor / quality offset explicitly
+python host/airdisplay.py --ip 192.168.1.45 --monitor 1 --quality-offset 0
+```
+
+**Option B — Optional Desktop GUI Launcher:**
+```bash
+python host/airdisplay_gui.py
+```
+Select your IP/hostname, monitor, and quality preset (`Speed (-10)`, `Balanced (0)`, or `Sharp (+10)`), then click **Start Streaming**.
 
 ---
 
-## 🚀 The Codebase
+## Troubleshooting
 
-### 1. The ESP32 Receiver Code (Universal)
-Upload this C++ sketch to your ESP32. This code works perfectly with both the Windows and macOS Python scripts. **Ensure you update the `ssid` and `password` with your local Wi-Fi credentials.**
-
-```cpp
-#include <Arduino.h>
-#include <WiFi.h>
-#include <TFT_eSPI.h>
-#include <TJpg_Decoder.h>
-
-const char* ssid = "YOUR_WIFI_NAME";
-const char* password = "YOUR_WIFI_PASSWORD";
-
-#define TFT_BL_PIN 32
-WiFiServer server(8080);
-TFT_eSPI tft = TFT_eSPI();
-
-// 32KB is plenty for any micro-JPEG, keeping RAM totally safe
-#define JPEG_BUFFER_SIZE 32000
-uint8_t jpegBuffer[JPEG_BUFFER_SIZE];
-
-// The 8-byte header structure coming from Python
-#pragma pack(push, 1)
-struct PayloadHeader {
-    uint16_t x;
-    uint16_t y;
-    uint32_t size;
-};
-#pragma pack(pop)
-
-bool tft_output(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bitmap) {
-    if (y >= tft.height()) return 0;
-    tft.pushImage(x, y, w, h, bitmap);
-    return 1;
-}
-
-void setup() {
-    Serial.begin(115200);
-
-    pinMode(TFT_BL_PIN, OUTPUT);
-    digitalWrite(TFT_BL_PIN, HIGH);
-
-    tft.init();
-    tft.setRotation(1);
-    tft.fillScreen(TFT_BLACK);
-    
-    TJpgDec.setJpgScale(1);
-    TJpgDec.setSwapBytes(true); 
-    TJpgDec.setCallback(tft_output);
-
-    WiFi.setSleep(false);
-    WiFi.begin(ssid, password);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("Connecting to WiFi...", 10, 10, 2);
-
-    while (WiFi.status() != WL_CONNECTED) {
-        delay(500);
-        Serial.print(".");
-    }
-
-    tft.fillScreen(TFT_BLACK);
-    tft.drawString("Connected! IP:", 10, 10, 2);
-    tft.drawString(WiFi.localIP().toString(), 10, 30, 2);
-    Serial.println(WiFi.localIP());
-
-    server.begin();
-}
-
-void loop() {
-    if (WiFi.status() != WL_CONNECTED) { ESP.restart(); }
-
-    WiFiClient client = server.available();
-
-    if (client) {
-        client.setNoDelay(true);
-        client.setTimeout(2000);
-        uint32_t lastDataTime = millis();
-        Serial.println("Laptop Connected! Awaiting Delta-JPEGs...");
-
-        while (client.connected()) {
-            if (client.available() >= 8) {
-                lastDataTime = millis();
-                
-                PayloadHeader header;
-                client.readBytes((uint8_t*)&header, 8);
-                
-                if (header.size > 0 && header.size <= JPEG_BUFFER_SIZE) {
-                    uint32_t bytesRead = 0;
-                    uint32_t timeoutTimer = millis();
-
-                    // Instantly download the payload into RAM to prevent tearing
-                    while (bytesRead < header.size && client.connected()) {
-                        if (millis() - timeoutTimer > 1500) break;
-                        
-                        int avail = client.available();
-                        if (avail > 0) {
-                            int toRead = avail;
-                            if (bytesRead + toRead > header.size) {
-                                toRead = header.size - bytesRead;
-                            }
-                            int n = client.read(jpegBuffer + bytesRead, toRead);
-                            if (n > 0) {
-                                bytesRead += n;
-                                timeoutTimer = millis();
-                            }
-                        } else {
-                            yield();
-                        }
-                    }
-
-                    // Decode and push to the specific X/Y coordinate on the screen
-                    if (bytesRead == header.size) {
-                        TJpgDec.drawJpg(header.x, header.y, jpegBuffer, header.size);
-                    }
-                } else {
-                    while(client.available()) client.read();
-                }
-            } else {
-                if (millis() - lastDataTime > 4000) break; 
-                yield();
-            }
-        }
-        client.stop();
-        tft.fillScreen(TFT_BLACK);
-        tft.drawString("Waiting...", 10, 10, 2);
-    }
-}
-```
-
-### 2. The Host Streamer (macOS / High-Performance)
-If you are running on a powerful machine (like an Apple Silicon Mac), this script uses ultra-fast C++ binary thresholding to find exactly what pixels moved, crops them out, applies high-quality JPEG compression, and blasts them over a massive 1MB TCP buffer. **Remember to update `ESP32_IP` with the IP address printed on your LCD.**
-
-```python
-import mss
-import cv2
-import numpy as np
-import socket
-import time
-import struct
-
-# --- CONFIGURATION ---
-ESP32_IP = '192.168.1.XXX'  # <-- UPDATE THIS
-ESP32_PORT = 8080
-WIDTH = 320
-HEIGHT = 240
-JPEG_QUALITY = 75 # High quality, powerful CPUs can easily handle the encoding
-
-def start_mac_stream():
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024) 
-    
-    try:
-        sock.settimeout(3.0)
-        sock.connect((ESP32_IP, ESP32_PORT))
-        sock.settimeout(None)
-        print("Connected! Blasting Delta-JPEGs...")
-    except Exception as e:
-        print(f"Connection Failed: {e}")
-        return
-
-    sct = mss.mss()
-    monitor = sct.monitors[1]
-
-    frame_count = 0
-    start_time = time.time()
-    prev_gray = None
-
-    while True:
-        try:
-            screenshot = sct.grab(monitor)
-            frame = np.array(screenshot)
-            frame = cv2.resize(frame, (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
-            
-            # Grayscale math for extreme CPU efficiency
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-
-            if prev_gray is None:
-                x, y, w, h = 0, 0, WIDTH, HEIGHT
-                crop = frame
-            else:
-                diff = cv2.absdiff(gray, prev_gray)
-                _, thresh = cv2.threshold(diff, 10, 255, cv2.THRESH_BINARY)
-                
-                # C-optimized bounding box detection
-                x, y, w, h = cv2.boundingRect(thresh)
-                
-                if w == 0 or h == 0:
-                    continue
-                
-                crop = frame[y:y+h, x:x+w]
-
-            prev_gray = gray
-            
-            # Format color and compress only the changed box
-            crop_bgr = cv2.cvtColor(crop, cv2.COLOR_BGRA2BGR)
-            result, encimg = cv2.imencode('.jpg', crop_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY])
-            
-            if not result:
-                continue
-
-            jpeg_bytes = encimg.tobytes()
-            jpeg_size = len(jpeg_bytes)
-
-            # Pack 8-byte Header: X (uint16), Y (uint16), Size (uint32)
-            header = struct.pack('<HHI', x, y, jpeg_size)
-            sock.sendall(header + jpeg_bytes)
-
-            frame_count += 1
-            if frame_count % 30 == 0:
-                elapsed = time.time() - start_time
-                fps = frame_count / elapsed if elapsed > 0 else 0
-                print(f"\rHost | Frames: {frame_count} | Delta: {jpeg_size/1024:.1f} KB | FPS: {fps:.1f}   ", end="", flush=True)
-
-        except Exception as e:
-            print(f"\nConnection dropped: {e}")
-            break
-
-if __name__ == "__main__":
-    start_mac_stream()
-```
-
-### 3. The Host Streamer (Windows / Lightweight CPU)
-If you are running this on an older Windows machine or a lightweight setup, this script scales back the processing. It uses `INTER_NEAREST` interpolation and drops the JPEG quality slightly to ensure your laptop's CPU doesn't throttle while streaming. 
-
-```python
-import mss
-import cv2
-import numpy as np
-import socket
-import time
-import struct
-
-# --- CONFIGURATION ---
-ESP32_IP = '192.168.1.XXX'  # <-- UPDATE THIS
-ESP32_PORT = 8080
-WIDTH = 320
-HEIGHT = 240
-JPEG_QUALITY = 60 # Lower quality to keep older CPUs running fast
-
-def start_windows_stream():
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 256 * 1024) 
-    
-    try:
-        sock.settimeout(3.0)
-        sock.connect((ESP32_IP, ESP32_PORT))
-        sock.settimeout(None)
-        print("Connected! Blasting Lightweight Delta-JPEGs...")
-    except Exception as e:
-        print(f"Connection Failed: {e}")
-        return
-
-    sct = mss.mss()
-    monitor = sct.monitors[1]
-
-    frame_count = 0
-    start_time = time.time()
-    prev_gray = None
-
-    while True:
-        try:
-            screenshot = sct.grab(monitor)
-            frame = np.array(screenshot)
-            
-            # INTER_NEAREST is highly optimized for older CPUs
-            frame = cv2.resize(frame, (WIDTH, HEIGHT), interpolation=cv2.INTER_NEAREST)
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-
-            if prev_gray is None:
-                x, y, w, h = 0, 0, WIDTH, HEIGHT
-                crop = frame
-            else:
-                diff = cv2.absdiff(gray, prev_gray)
-                _, thresh = cv2.threshold(diff, 15, 255, cv2.THRESH_BINARY) 
-                
-                x, y, w, h = cv2.boundingRect(thresh)
-                
-                if w == 0 or h == 0:
-                    continue
-                
-                crop = frame[y:y+h, x:x+w]
-
-            prev_gray = gray
-            
-            crop_bgr = cv2.cvtColor(crop, cv2.COLOR_BGRA2BGR)
-            result, encimg = cv2.imencode('.jpg', crop_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY])
-            
-            if not result:
-                continue
-
-            jpeg_bytes = encimg.tobytes()
-            jpeg_size = len(jpeg_bytes)
-
-            header = struct.pack('<HHI', x, y, jpeg_size)
-            sock.sendall(header + jpeg_bytes)
-
-            frame_count += 1
-            if frame_count % 15 == 0:
-                elapsed = time.time() - start_time
-                fps = frame_count / elapsed if elapsed > 0 else 0
-                print(f"\rHost | Frames: {frame_count} | Delta: {jpeg_size/1024:.1f} KB | FPS: {fps:.1f}   ", end="", flush=True)
-
-        except Exception as e:
-            print(f"\nConnection dropped: {e}")
-            break
-
-if __name__ == "__main__":
-    start_windows_stream()
-```
+| Issue | Cause | Fix |
+| :--- | :--- | :--- |
+| **Colors look inverted (red/blue swapped)** | Missing BGR color order in `TFT_eSPI` | Ensure `#define TFT_RGB_ORDER TFT_BGR` is set in `User_Setup.h` (see [`firmware/User_Setup_Reference.h`](firmware/User_Setup_Reference.h)) and re-flash. |
+| **`airdisplay32.local` fails to connect** | Router or OS blocks mDNS | Pass the IP shown on the LCD directly: `python host/airdisplay.py --ip <ESP32_IP>` (or enter it in the GUI). |
+| **Black / blank capture on macOS** | Missing macOS Screen Recording permission | Open **System Settings -> Privacy & Security -> Screen & System Audio Recording** and enable your Terminal / IDE / Python app, then restart it. |
+| **Visual glitches / artifacts on LCD** | Long or noisy jumper wires at 80 MHz SPI | Lower `SPI_FREQUENCY` from `80000000` to `40000000` in `User_Setup.h` and re-flash. |
+| **Display is upside down** | Physical mounting orientation | Change `tft.setRotation(1);` to `tft.setRotation(3);` in `AirDisplay_ESP32.ino`. |
 
 ---
 
-## 🎯 How to Run
-1. Upload the ESP32 code via the Arduino IDE. 
-2. Wait for the LCD screen to display its IP address (e.g., `192.168.1.45`).
-3. Open your chosen Python script (`macOS` or `Windows`) and replace the `ESP32_IP` variable on line 9 with your screen's IP.
-4. Run the Python script. Your computer screen will instantly appear on the LCD!
+## License
 
-## 💡 Troubleshooting
-* **Colors Look Alien/Inverted?** You missed the `User_Setup.h` configuration step. Make sure `#define TFT_RGB_ORDER TFT_BGR` is actively uncommented in the `TFT_eSPI` library files.
-* **Connection Failed / Ghost Sockets?** If you restart your Python script and it fails to connect, the ESP32 might still be holding the old connection open. Press the physical `EN` (Reset) button on the ESP32 board to instantly clear the network cache.
-* **Low FPS?** Ensure your computer and the ESP32 are connected to the same Wi-Fi network, and minimize distance to the router to reduce packet loss.
+This project is licensed under the MIT License — see [`LICENSE`](LICENSE) for details.

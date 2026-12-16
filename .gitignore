@@ -1,0 +1,25 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Host runtime config (remembers last IP)
+host/config.json
+
+# Arduino / PlatformIO
+*.bin
+*.elf
+*.map
+.pio/
+build/
+
+# IDEs & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
